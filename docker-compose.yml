@@ -1,0 +1,88 @@
+version: '3.8'
+
+services:
+  # ─── PostgreSQL ─────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER:     ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB:       ${DB_NAME:-grantportal}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-grantportal}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - grant-network
+
+  # ─── Redis ──────────────────────────────────────────────────────────────────
+  cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - grant-network
+
+  # ─── Application ────────────────────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV:             ${NODE_ENV:-production}
+      PORT:                 3000
+      # Database — use the service name "db" inside Docker network
+      DB_HOST:              db
+      DB_PORT:              5432
+      DB_USER:              ${DB_USER:-postgres}
+      DB_PASSWORD:          ${DB_PASSWORD:-postgres}
+      DB_NAME:              ${DB_NAME:-grantportal}
+      # JWT
+      JWT_SECRET:           ${JWT_SECRET:-changeme_use_a_long_random_secret}
+      JWT_EXPIRES_IN:       ${JWT_EXPIRES_IN:-1h}
+      # Google OAuth 2.0
+      GOOGLE_CLIENT_ID:     ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL:  ${GOOGLE_CALLBACK_URL:-http://localhost:3000/api/auth/google/callback}
+      # Redis — use the service name "cache" inside Docker network
+      REDIS_HOST:           cache
+      REDIS_PORT:           6379
+      # Default seeded admin
+      ADMIN_EMAIL:          ${ADMIN_EMAIL:-admin@grantportal.com}
+      ADMIN_PASSWORD:       ${ADMIN_PASSWORD:-Admin@123!}
+      ADMIN_NAME:           ${ADMIN_NAME:-Admin User}
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - grant-network
+
+# ─── Volumes ────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:
+
+# ─── Networks ───────────────────────────────────────────────────────────────
+networks:
+  grant-network:
+    driver: bridge
